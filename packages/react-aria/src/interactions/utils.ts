@@ -43,21 +43,10 @@ export function setEventTarget(event: Event, target: Element): void {
 export function useSyntheticBlurEvent<Target extends Element = Element>(
   onBlur: (e: ReactFocusEvent<Target>) => void
 ): (e: ReactFocusEvent<Target>) => void {
-  let stateRef = useRef({
-    isFocused: false,
-    observer: null as MutationObserver | null
-  });
-
-  // Clean up MutationObserver on unmount. See below.
+  let cleanupRef = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
-    const state = stateRef.current;
-    return () => {
-      if (state.observer) {
-        state.observer.disconnect();
-        state.observer = null;
-      }
-    };
+    return () => cleanupRef.current?.();
   }, []);
 
   // This function is called during a React onFocus event.
@@ -67,6 +56,8 @@ export function useSyntheticBlurEvent<Target extends Element = Element>(
       // Most browsers fire a native focusout event in this case, except for Firefox. In that case, we use a
       // MutationObserver to watch for the disabled attribute, and dispatch these events ourselves.
       // For browsers that do, focusout fires before the MutationObserver, so onBlur should not fire twice.
+      // A cancelled keyboard drag can dispatch focusin again without an intervening focusout.
+      cleanupRef.current?.();
       let eventTarget = getEventTarget(e);
       if (
         eventTarget instanceof HTMLButtonElement ||
@@ -74,30 +65,22 @@ export function useSyntheticBlurEvent<Target extends Element = Element>(
         eventTarget instanceof HTMLTextAreaElement ||
         eventTarget instanceof HTMLSelectElement
       ) {
-        stateRef.current.isFocused = true;
-
         let target = eventTarget;
-        let onBlurHandler: EventListenerOrEventListenerObject | null = e => {
-          stateRef.current.isFocused = false;
+        let onBlurHandler = (e: Event) => {
+          cleanupRef.current?.();
 
           if (target.disabled) {
             // For backward compatibility, dispatch a (fake) React synthetic event.
             let event = createSyntheticEvent<ReactFocusEvent<Target>>(e);
             onBlur?.(event);
           }
-
-          // We no longer need the MutationObserver once the target is blurred.
-          if (stateRef.current.observer) {
-            stateRef.current.observer.disconnect();
-            stateRef.current.observer = null;
-          }
         };
 
         target.addEventListener('focusout', onBlurHandler, {once: true});
 
-        stateRef.current.observer = new MutationObserver(() => {
-          if (stateRef.current.isFocused && target.disabled) {
-            stateRef.current.observer?.disconnect();
+        let observer = new MutationObserver(() => {
+          if (target.disabled) {
+            observer.disconnect();
             let relatedTargetEl = target === getActiveElement() ? null : getActiveElement();
             target.dispatchEvent(new FocusEvent('blur', {relatedTarget: relatedTargetEl}));
             target.dispatchEvent(
@@ -106,10 +89,16 @@ export function useSyntheticBlurEvent<Target extends Element = Element>(
           }
         });
 
-        stateRef.current.observer.observe(target, {
+        observer.observe(target, {
           attributes: true,
           attributeFilter: ['disabled']
         });
+
+        cleanupRef.current = () => {
+          observer.disconnect();
+          target.removeEventListener('focusout', onBlurHandler);
+          cleanupRef.current = null;
+        };
       }
     },
     [onBlur]

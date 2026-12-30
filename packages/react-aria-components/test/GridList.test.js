@@ -104,7 +104,7 @@ let TestGridListSections = ({listBoxProps, itemProps}) => (
   </GridList>
 );
 
-let DraggableGridList = ({orientation, disabledKeys, ...props}) => {
+let DraggableGridList = ({orientation, disabledKeys, dragButtonProps, ...props}) => {
   let {dragAndDropHooks} = useDragAndDrop({
     getItems: keys => [...keys].map(key => ({'text/plain': key})),
     ...props
@@ -117,7 +117,9 @@ let DraggableGridList = ({orientation, disabledKeys, ...props}) => {
       disabledKeys={disabledKeys}
       dragAndDropHooks={dragAndDropHooks}>
       <GridListItem id="cat" textValue="Cat">
-        <Button slot="drag">≡</Button>
+        <Button slot="drag" {...dragButtonProps}>
+          ≡
+        </Button>
         <Checkbox slot="selection" /> Cat
       </GridListItem>
       <GridListItem id="dog" textValue="Dog">
@@ -1357,6 +1359,32 @@ describe('GridList', () => {
       let {getAllByRole} = render(<DraggableGridList />);
       let button = getAllByRole('button')[0];
       expect(button).toHaveAttribute('aria-label', 'Drag Cat');
+    });
+
+    it('should blur once when disabling the drag button after cancelling keyboard drags', async () => {
+      let onBlur = jest.fn();
+      let onDragEnd = jest.fn();
+      let {getAllByRole, rerender} = render(
+        <DraggableGridList dragButtonProps={{onBlur}} onDragEnd={onDragEnd} />
+      );
+      let button = getAllByRole('button')[0];
+      act(() => button.focus());
+      for (let i = 0; i < 3; i++) {
+        await user.keyboard('{Enter}');
+        act(() => jest.runAllTimers());
+        await user.keyboard('{Escape}');
+        act(() => jest.runAllTimers());
+      }
+
+      expect(onDragEnd).toHaveBeenCalledTimes(3);
+      expect(button).toHaveFocus();
+      expect(onBlur).not.toHaveBeenCalled();
+      await act(async () => {
+        rerender(
+          <DraggableGridList dragButtonProps={{onBlur, isDisabled: true}} onDragEnd={onDragEnd} />
+        );
+      });
+      expect(onBlur).toHaveBeenCalledTimes(1);
     });
 
     it('should start after the last item when all items are selected', async () => {
